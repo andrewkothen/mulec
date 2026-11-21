@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 export const metadata: Metadata = {
-  title: "Mulec — From recording to rehearsal",
+  title: "Mulec — Music chart editor",
   description: "A local workspace for editable music charts.",
 };
 export default function RootLayout({

@@ -59,7 +59,7 @@ export default function MeasureEditor({
     <section className="measure-editor">
       <div className="panel-heading">
         <div>
-          <div className="eyebrow">MAKE IT YOURS</div>
+          <div className="eyebrow">BAR EDITOR</div>
           <h3>Bar {index + 1}</h3>
         </div>
         <button

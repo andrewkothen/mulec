@@ -126,7 +126,7 @@ test("global multi-file drop queues songs, continues after a failed file, and ac
     { fixture, prefix },
   );
   await expect(
-    page.getByRole("heading", { name: "Start with a recording." }),
+    page.getByRole("heading", { name: "Import recordings" }),
   ).toBeVisible();
   await expect(
     page
@@ -277,7 +277,7 @@ test("real audio → editable chart → saved project → printable export", asy
   });
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Your music, on the page." }),
+    page.getByRole("heading", { name: "Charts", exact: true }),
   ).toBeVisible();
   await page.screenshot({ path: "../tmp/library.png", fullPage: true });
   await page

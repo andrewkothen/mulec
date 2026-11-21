@@ -1,6 +1,6 @@
 # Mulec
 
-**From recording to rehearsal.** Mulec is a local-first browser application that turns an audio recording into an editable chord chart. It runs real signal analysis on your computer, saves projects locally, and exports printable PDF, MusicXML, MIDI melody and project JSON.
+Mulec is a local-first browser application that turns an audio recording into an editable chord chart. It runs real signal analysis on your computer, saves projects locally, and exports printable PDF, MusicXML, MIDI melody and project JSON.
 
 The application and repository are named **Mulec / `mulec`**. The original supplied specification is preserved at [`docs/JAZZ_CHART_PROJECT_SPEC.md`](docs/JAZZ_CHART_PROJECT_SPEC.md); the user's subsequent naming decision overrides “Jazz Chart” and `jazz-chart` throughout that document.
 

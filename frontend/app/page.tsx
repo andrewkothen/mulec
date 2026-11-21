@@ -631,7 +631,7 @@ export default function Home() {
           </span>
           mulec<span className="brand-dot">.</span>
         </a>
-        <div className="workspace-label">YOUR LOCAL STUDIO</div>
+        <div className="workspace-label">WORKSPACE</div>
         <nav>
           {(
             [
@@ -657,13 +657,9 @@ export default function Home() {
         </nav>
         <div className="sidebar-bottom">
           <div className="local-badge">
-            <span /> Everything stays here
+            <span /> Stored locally
           </div>
-          <p>
-            Your recordings. Your computer.
-            <br />
-            No cloud, no account required.
-          </p>
+          <p>Recordings and charts are saved on this computer.</p>
           <div className="version">
             MULEC <span>EARLY ACCESS · 0.1</span>
           </div>
@@ -716,9 +712,8 @@ export default function Home() {
           <div className="page library-page">
             <div className="page-title">
               <div>
-                <div className="eyebrow">FROM RECORDING TO REHEARSAL</div>
-                <h1>Your music, on the page.</h1>
-                <p>Turn a recording into a chart your band can play.</p>
+                <div className="eyebrow">LIBRARY</div>
+                <h1>Charts</h1>
               </div>
               <button className="primary" onClick={() => setTab("new")}>
                 <Plus size={17} /> New transcription
@@ -726,13 +721,10 @@ export default function Home() {
             </div>
             <div className="intro-card">
               <div>
-                <span className="pill">
-                  A LITTLE LESS TRANSCRIBING. A LOT MORE PLAYING.
-                </span>
-                <h2>Listen. Refine. Rehearse.</h2>
+                <h2>Demo recording</h2>
                 <p>
-                  Find the pulse and harmony in your recording, make it yours in
-                  the editor, and bring a clear chart to the next session.
+                  Analyze an original generated recording to try the chart
+                  editor.
                 </p>
                 <button
                   className="secondary"
@@ -744,22 +736,18 @@ export default function Home() {
               </div>
               <div className="mini-score" aria-hidden="true">
                 <div className="mini-title">
-                  The next good idea<span>♩ = …</span>
+                  Example chart<span>4/4</span>
                 </div>
                 <div className="mini-staff">
-                  {["Listen", "Find the changes", "Make it yours", "Play"].map(
-                    (x, i) => (
-                      <div key={x}>
-                        <small>0{i + 1}</small>
-                        <strong>{x}</strong>
-                        <span>／　／</span>
-                      </div>
-                    ),
-                  )}
+                  {["Cmaj7", "Am7", "Dm7", "G7"].map((x, i) => (
+                    <div key={x}>
+                      <small>0{i + 1}</small>
+                      <strong>{x}</strong>
+                      <span>／　／</span>
+                    </div>
+                  ))}
                 </div>
-                <div className="mini-footer">
-                  A CHART THAT STARTS WITH YOUR RECORDING
-                </div>
+                <div className="mini-footer">CONCERT PITCH</div>
               </div>
             </div>
             <div className="section-heading">
@@ -778,13 +766,13 @@ export default function Home() {
                 <div className="empty-icon">
                   <FileMusic size={28} />
                 </div>
-                <h3>Your first chart starts here</h3>
+                <h3>No charts yet</h3>
                 <p>
                   Import a recording, or try the original demo to explore the
                   workspace.
                 </p>
                 <button className="text-button" onClick={() => setTab("new")}>
-                  Import your audio <ArrowUpRight size={16} />
+                  Import audio <ArrowUpRight size={16} />
                 </button>
               </div>
             ) : (
@@ -820,8 +808,8 @@ export default function Home() {
             <div className="library-note">
               <CircleHelp size={17} />
               <p>
-                Good charts start with a good listen. Automatic estimates are a
-                starting point; your ears make the final call.
+                Automatic analysis can be inaccurate. Review chord and beat
+                estimates against the recording.
               </p>
             </div>
           </div>
@@ -833,8 +821,8 @@ export default function Home() {
             </button>
             <div className="page-title">
               <div>
-                <div className="eyebrow">01 / BRING YOUR MUSIC</div>
-                <h1>Start with a recording.</h1>
+                <div className="eyebrow">NEW TRANSCRIPTION</div>
+                <h1>Import recordings</h1>
                 <p>
                   Drop one or more recordings anywhere in Mulec. Audio stays on
                   your computer.
@@ -1200,7 +1188,7 @@ export default function Home() {
               <aside className="audio-panel">
                 <Player project={project} seek={seek} onTime={setTime} />
                 <div className="analysis-summary">
-                  <div className="eyebrow">THE FIRST LISTEN</div>
+                  <div className="eyebrow">ANALYSIS</div>
                   <div className="stat-row">
                     <div>
                       <strong>{Math.round(project.bpm)}</strong>
@@ -1277,7 +1265,7 @@ export default function Home() {
                 ) : (
                   <div className="edit-tip">
                     <Music2 size={22} />
-                    <h3>Make the chart yours.</h3>
+                    <h3>Edit chart</h3>
                     <p>
                       Select a bar to correct chords, add a rehearsal cue, or
                       edit melody notes.
@@ -1697,7 +1685,7 @@ export default function Home() {
                       <span>MULEC</span>
                       <span>
                         {part === "concert"
-                          ? "Made for the next rehearsal."
+                          ? "Concert pitch"
                           : "Editing uses concert pitch. Preview and exports are transposed."}
                       </span>
                     </div>
@@ -1727,8 +1715,7 @@ export default function Home() {
         )}
         {tab === "settings" && (
           <div className="page settings-page">
-            <div className="eyebrow">YOUR WORKSPACE</div>
-            <h1>A few things, your way.</h1>
+            <h1>Settings</h1>
             <div className="settings-card">
               <h3>Reading & printing</h3>
               <label>
