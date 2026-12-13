@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 import soundfile as sf
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -19,7 +19,7 @@ from backend.analysis.learned_harmony import MODEL_DIR
 from backend.analysis.pipeline import analyze
 from backend.fixtures import make_demo
 from backend.models import AnalysisOptions, Project, Source, uid
-from backend.music import export
+from backend.music import export, quick_chart
 from backend.music.arrangement import arrangement as make_arrangement
 from backend.music.theory import chord_object, pitch_class, transpose_project
 from backend.storage import ConflictError, Store
@@ -27,6 +27,23 @@ from backend.storage import ConflictError, Store
 ROOT = Path(__file__).resolve().parents[2]
 MAX_BYTES = 150 * 1024 * 1024
 logger = logging.getLogger("mulec")
+
+
+class FolderInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("Enter a folder name")
+        return value
+
+
+class MoveInput(BaseModel):
+    project_ids: list[str] = Field(min_length=1, max_length=1000)
+    folder_id: str | None = None
 
 
 def validate_music(project):
@@ -100,6 +117,19 @@ def create_app(data_dir: Path | None = None):
     def health():
         return {"status": "ok", "name": "Mulec", "local_only": True}
 
+    @app.get("/api/folders")
+    def folders():
+        return store.folders()
+
+    @app.post("/api/folders", status_code=201)
+    def create_folder(body: FolderInput):
+        return store.create_folder(body.name)
+
+    @app.put("/api/project-folders")
+    def move_projects(body: MoveInput):
+        store.move_projects(body.project_ids, body.folder_id)
+        return {"moved": len(body.project_ids)}
+
     @app.get("/api/projects")
     def projects():
         return store.list()
@@ -135,7 +165,7 @@ def create_app(data_dir: Path | None = None):
         project.warnings = project.warnings[-30:]
         return store.save(project, new=True)
 
-    def run_job(job_id, project, path, options):
+    def run_job(job_id, project, path, options, folder_id=None):
         def progress(percent, message):
             store.job(job_id, {"id": job_id, "status": "running", "progress": percent, "message": message})
 
@@ -144,7 +174,7 @@ def create_app(data_dir: Path | None = None):
             result = analyze(
                 project, path, store.audio / f"{project.id}.wav", options, progress, models=models
             )
-            store.save(result, new=True)
+            store.save(result, new=True, folder_id=folder_id)
             store.job(
                 job_id,
                 {
@@ -175,6 +205,7 @@ def create_app(data_dir: Path | None = None):
         title: str = Form(""),
         composer: str = Form(""),
         reference: str = Form(""),
+        folder_id: str = Form(""),
     ):
         try:
             settings = AnalysisOptions.model_validate_json(options)
@@ -187,6 +218,8 @@ def create_app(data_dir: Path | None = None):
             )
         except (ValueError, ValidationError) as exc:
             raise HTTPException(422, str(exc)) from exc
+        if folder_id and not any(folder["id"] == folder_id for folder in store.folders()):
+            raise HTTPException(404, "Folder not found")
         if Path(name).suffix.lower() not in {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aiff", ".aif"}:
             raise HTTPException(422, "Supported formats: WAV, FLAC, MP3, M4A, OGG and AIFF")
         if not slots.acquire(blocking=False):
@@ -205,7 +238,7 @@ def create_app(data_dir: Path | None = None):
                 job_id,
                 {"id": job_id, "status": "queued", "progress": 0, "message": "Waiting for local analysis"},
             )
-            executor.submit(run_job, job_id, project, path, settings)
+            executor.submit(run_job, job_id, project, path, settings, folder_id or None)
             return job
         except BaseException:
             path.unlink(missing_ok=True)
@@ -291,6 +324,11 @@ def create_app(data_dir: Path | None = None):
         shift = {"concert": 0, "bb": 2, "eb": 9}[part]
         return make_arrangement(transpose_project(body, shift) if shift else body, condensed=condensed)
 
+    @app.post("/api/quick-chart")
+    def quick_chart_preview(body: Project, style: str = "numbers"):
+        validate_music(body)
+        return quick_chart.overview(body, style)
+
     @app.post("/api/export/{format}")
     def export_project(
         format: str,
@@ -301,6 +339,8 @@ def create_app(data_dir: Path | None = None):
         rhythm: bool = False,
         arrangement: bool = False,
         condensed: bool = False,
+        simple: bool = False,
+        simple_style: str = "numbers",
         first_bar: int = Query(1, ge=1, le=2000),
     ):
         validate_music(body)
@@ -315,7 +355,14 @@ def create_app(data_dir: Path | None = None):
             )
         elif format == "pdf":
             content, mime = (
-                export.arrangement_pdf(project, paper, condensed=condensed)
+                quick_chart.pdf(
+                    project,
+                    paper,
+                    simple_style,
+                    {"concert": "Concert pitch", "bb": "Bb instrument", "eb": "Eb instrument"}[part],
+                )
+                if simple
+                else export.arrangement_pdf(project, paper, condensed=condensed)
                 if arrangement
                 else export.pdf(
                     project,

@@ -13,6 +13,7 @@ export type UploadTask = {
   reference: string;
   options: string;
   autoOpen: boolean;
+  folder_id?: string;
   status: "waiting" | "uploading" | "running" | "done" | "error";
   progress: number;
   message: string;
@@ -68,6 +69,7 @@ export function useUploadQueue(onReady: (task: UploadTask) => Promise<void>) {
               "options",
             ] as const)
               form.append(key, task[key]);
+            form.append("folder_id", task.folder_id ?? "");
             let submitted: Job;
             try {
               submitted = await api<Job>("/analyze", {

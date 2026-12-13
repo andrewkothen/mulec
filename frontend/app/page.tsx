@@ -1,4 +1,9 @@
 "use client";
+
+import ChartEditor from "@/components/ChartEditor";
+import { insertBars, deleteBar } from "@/lib/chartEditing";
+import QuickChart from "@/components/QuickChart";
+import FolderPicker from "@/components/FolderPicker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AudioLines,
@@ -27,6 +32,7 @@ import {
   Meter,
   Project,
   Summary,
+  ChartFolder,
   clock,
   newMeasure,
   quarters,
@@ -66,6 +72,15 @@ const KEYS = [
 export default function Home() {
   const [tab, setTab] = useState<Tab>("library"),
     [library, setLibrary] = useState<Summary[]>([]);
+  const [folders, setFolders] = useState<ChartFolder[]>([]);
+  const [activeFolder, setActiveFolder] = useState("all");
+  const [importFolder, setImportFolder] = useState("");
+  const [checkedCharts, setCheckedCharts] = useState<string[]>([]);
+  const [moveFolder, setMoveFolder] = useState("");
+  const [movingCharts, setMovingCharts] = useState(false);
+  const visibleCharts = library.filter(
+    (p) => activeFolder === "all" || (p.folder_id ?? "") === activeFolder,
+  );
   const [project, setProject] = useState<Project | null>(null),
     [selected, setSelected] = useState<number | null>(null);
   const [past, setPast] = useState<Project[]>([]),
@@ -80,9 +95,13 @@ export default function Home() {
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [job, setJob] = useState<Job | null>(null);
-  const [mode, setMode] = useState<"chords" | "lead" | "form">("chords"),
+  const [mode, setMode] = useState<"chords" | "lead" | "form" | "simple">(
+      "chords",
+    ),
     [part, setPart] = useState("concert"),
     [display, setDisplay] = useState<Project | null>(null);
+  const [simpleStyle, setSimpleStyle] = useState("chords");
+  const [stageView, setStageView] = useState(false);
   const [chordStyle, setChordStyle] = useState("jazz");
   const [fullForm, setFullForm] = useState(false);
   const [compactForm, setCompactForm] = useState(true);
@@ -122,11 +141,45 @@ export default function Home() {
   };
   const refresh = useCallback(
     () =>
-      api<Summary[]>("/projects")
-        .then(setLibrary)
+      Promise.all([api<Summary[]>("/projects"), api<ChartFolder[]>("/folders")])
+        .then(([charts, savedFolders]) => {
+          setLibrary(charts);
+          setFolders(savedFolders);
+        })
         .catch((e) => setError(e.message)),
     [],
   );
+  async function createFolder(name: string) {
+    const folder = await api<ChartFolder>("/folders", json({ name }));
+    setFolders((current) =>
+      [...current, folder].sort((a, b) => a.name.localeCompare(b.name)),
+    );
+    return folder.id;
+  }
+  function browseFolder(id: string) {
+    setActiveFolder(id);
+    setImportFolder(id === "all" ? "" : id);
+    setCheckedCharts([]);
+  }
+  async function moveCharts() {
+    setMovingCharts(true);
+    try {
+      await api(
+        "/project-folders",
+        json(
+          { project_ids: checkedCharts, folder_id: moveFolder || null },
+          "PUT",
+        ),
+      );
+      await refresh();
+      setCheckedCharts([]);
+      setNotice("Charts moved");
+    } catch (e) {
+      handleError(e);
+    } finally {
+      setMovingCharts(false);
+    }
+  }
   const uploads = useUploadQueue(async (task) => {
     await refresh();
     if (
@@ -194,9 +247,17 @@ export default function Home() {
   }, []);
   useEffect(() => {
     void refresh();
+    const savedSimpleStyle = localStorage.getItem("mulec-simple-style");
+    if (["numbers", "chords", "both"].includes(savedSimpleStyle ?? ""))
+      setSimpleStyle(savedSimpleStyle!);
     setDark(localStorage.getItem("mulec-dark") === "true");
     setPaper(localStorage.getItem("mulec-paper") || "letter");
     setCondensedForm(localStorage.getItem("mulec-condense") === "true");
+    setChordStyle(
+      localStorage.getItem("mulec-chord-style") === "nashville"
+        ? "nashville"
+        : "jazz",
+    );
   }, [refresh]);
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -243,6 +304,46 @@ export default function Home() {
       active = false;
     };
   }, [project, part]);
+  async function newBlankChart() {
+    if (
+      dirty &&
+      !window.confirm("Discard unsaved edits and start a new chart?")
+    )
+      return;
+    try {
+      const created = await api<Project>(
+        "/projects/import",
+        json({
+          title: "Untitled chart",
+          measures: [{ start: 0, end: 2, section: "Verse" }],
+        }),
+      );
+      adopt(created);
+      setMode("simple");
+      setStageView(false);
+      setSelected(0);
+      await refresh();
+    } catch (e) {
+      handleError(e);
+    }
+  }
+  function addChartBars(
+    index: number,
+    templates?: Measure[],
+    count = 1,
+    section = "",
+  ) {
+    if (!project) return;
+    try {
+      edit(insertBars(project, index, templates, count, section));
+      setSelected(index);
+    } catch (e) {
+      handleError(e);
+    }
+  }
+  useEffect(() => {
+    if (mode === "simple" && !stageView) setPart("concert");
+  }, [mode, stageView]);
   function adopt(p: Project) {
     setProject(p);
     revision.current = p.revision;
@@ -403,6 +504,7 @@ export default function Home() {
         reference: files.length === 1 ? reference : "",
         options,
         autoOpen: files.length === 1,
+        folder_id: importFolder,
       })),
     );
     setFiles([]);
@@ -417,7 +519,10 @@ export default function Home() {
       const arrangementExport =
         mode === "form" && compactForm && format === "pdf";
       const numbers =
-        format === "pdf" && !arrangementExport && chordStyle === "nashville";
+        format === "pdf" &&
+        mode !== "simple" &&
+        !arrangementExport &&
+        chordStyle === "nashville";
       const rhythm = format === "musicxml" && mode === "form";
       const sectionExport =
         rhythm && !compactForm && sectionChart && activeSection;
@@ -428,6 +533,8 @@ export default function Home() {
         part,
         {
           nashville: numbers,
+          simple: mode === "simple" && format === "pdf",
+          simpleStyle,
           rhythm,
           firstBar: sectionExport ? activeSection.first + 1 : undefined,
           arrangement: arrangementExport,
@@ -437,7 +544,7 @@ export default function Home() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${project.title.replace(/[^a-zA-Z0-9 -]/g, "") || "Mulec"}-${part}${arrangementExport ? (condensedForm ? "-condensed" : "-arrangement") : numbers ? "-numbers" : sectionExport ? `-bar-${activeSection.first + 1}` : rhythm ? "-form" : ""}.${format}`;
+      a.download = `${project.title.replace(/[^a-zA-Z0-9 -]/g, "") || "Mulec"}-${part}${mode === "simple" && format === "pdf" ? `-simple-${simpleStyle}` : arrangementExport ? (condensedForm ? "-condensed" : "-arrangement") : numbers ? "-numbers" : sectionExport ? `-bar-${activeSection.first + 1}` : rhythm ? "-form" : ""}.${format}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setShowExport(false);
@@ -609,7 +716,9 @@ export default function Home() {
       0,
     ) || 0;
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell${tab === "editor" && mode === "simple" ? (stageView ? " stage-view" : " chart-edit-view") : ""}`}
+    >
       {draggingFiles && (
         <div className="global-file-drop" role="status">
           <Upload size={40} />
@@ -715,9 +824,17 @@ export default function Home() {
                 <div className="eyebrow">LIBRARY</div>
                 <h1>Charts</h1>
               </div>
-              <button className="primary" onClick={() => setTab("new")}>
-                <Plus size={17} /> New transcription
-              </button>
+              <div className="library-create-actions">
+                <button
+                  className="secondary"
+                  onClick={() => void newBlankChart()}
+                >
+                  New blank chart
+                </button>
+                <button className="primary" onClick={() => setTab("new")}>
+                  <Plus size={17} /> New transcription
+                </button>
+              </div>
             </div>
             <div className="intro-card">
               <div>
@@ -750,9 +867,22 @@ export default function Home() {
                 <div className="mini-footer">CONCERT PITCH</div>
               </div>
             </div>
+            <FolderPicker
+              folders={folders}
+              value={activeFolder}
+              onChange={browseFolder}
+              onCreate={createFolder}
+              label="Browse folder"
+              all
+            />
             <div className="section-heading">
               <h2>
-                Recent charts <span>{library.length}</span>
+                {activeFolder === "all"
+                  ? "Recent charts"
+                  : activeFolder === ""
+                    ? "Unfiled"
+                    : folders.find((f) => f.id === activeFolder)?.name}{" "}
+                <span>{visibleCharts.length}</span>
               </h2>
               <button
                 className="text-button"
@@ -761,12 +891,55 @@ export default function Home() {
                 <FolderOpen size={16} /> Import project JSON
               </button>
             </div>
-            {library.length === 0 ? (
+            {visibleCharts.length > 0 && (
+              <div className="batch-actions">
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={movingCharts}
+                  onClick={() =>
+                    setCheckedCharts(
+                      checkedCharts.length === visibleCharts.length
+                        ? []
+                        : visibleCharts.map((p) => p.id),
+                    )
+                  }
+                >
+                  {checkedCharts.length === visibleCharts.length
+                    ? "Clear selection"
+                    : "Select all"}
+                </button>
+                {checkedCharts.length > 0 && (
+                  <>
+                    <span>{checkedCharts.length} selected</span>
+                    <FolderPicker
+                      folders={folders}
+                      value={moveFolder}
+                      onChange={setMoveFolder}
+                      label="Move selected charts to"
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={movingCharts}
+                      onClick={() => void moveCharts()}
+                    >
+                      {movingCharts ? "Moving…" : "Move charts"}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {visibleCharts.length === 0 ? (
               <div className="empty-library">
                 <div className="empty-icon">
                   <FileMusic size={28} />
                 </div>
-                <h3>No charts yet</h3>
+                <h3>
+                  {activeFolder === "all"
+                    ? "No charts yet"
+                    : "This folder is empty"}
+                </h3>
                 <p>
                   Import a recording, or try the original demo to explore the
                   workspace.
@@ -777,31 +950,53 @@ export default function Home() {
               </div>
             ) : (
               <div className="chart-library">
-                {library.map((p) => (
-                  <button
-                    className="chart-card"
-                    key={p.id}
-                    onClick={() => void open(p.id)}
-                  >
-                    <div className="card-icon">
-                      <FileMusic size={24} />
-                    </div>
-                    <div>
-                      <h3>{p.title}</h3>
-                      <p>
-                        {p.measures} bars <span>·</span> {p.key} <span>·</span>{" "}
-                        {Math.round(p.bpm)} BPM
-                      </p>
-                      <small>
-                        {new Date(p.updated_at).toLocaleDateString(undefined, {
-                          month: "short",
-                          day: "numeric",
-                        })}{" "}
-                        · {clock(p.duration)}
-                      </small>
-                    </div>
-                    <ArrowUpRight size={18} />
-                  </button>
+                {visibleCharts.map((p) => (
+                  <div className="chart-library-item" key={p.id}>
+                    <label className="chart-select">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${p.title}`}
+                        checked={checkedCharts.includes(p.id)}
+                        disabled={movingCharts}
+                        onChange={(e) =>
+                          setCheckedCharts((current) =>
+                            e.target.checked
+                              ? [...current, p.id]
+                              : current.filter((id) => id !== p.id),
+                          )
+                        }
+                      />
+                    </label>
+                    <button
+                      className="chart-card"
+                      key={p.id}
+                      onClick={() => void open(p.id)}
+                    >
+                      <div className="card-icon">
+                        <FileMusic size={24} />
+                      </div>
+                      <div>
+                        <h3>{p.title}</h3>
+                        <p>
+                          {p.measures} bars <span>·</span> {p.key}{" "}
+                          <span>·</span> {Math.round(p.bpm)} BPM
+                        </p>
+                        <small>
+                          {new Date(p.updated_at).toLocaleDateString(
+                            undefined,
+                            {
+                              month: "short",
+                              day: "numeric",
+                            },
+                          )}{" "}
+                          · {clock(p.duration)}
+                          {p.folder_id &&
+                            ` · ${folders.find((f) => f.id === p.folder_id)?.name ?? ""}`}
+                        </small>
+                      </div>
+                      <ArrowUpRight size={18} />
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -844,6 +1039,16 @@ export default function Home() {
               </section>
             ) : (
               <form onSubmit={(e) => void analyze(e)} className="import-form">
+                <FolderPicker
+                  folders={folders}
+                  value={importFolder}
+                  onChange={setImportFolder}
+                  onCreate={createFolder}
+                  label="Save batch to folder"
+                />
+                <p className="hint">
+                  All recordings in this batch will be saved to this folder.
+                </p>
                 <button
                   type="button"
                   className="dropzone"
@@ -1145,13 +1350,15 @@ export default function Home() {
                         {
                           id: "pdf",
                           label:
-                            mode === "form" && compactForm
-                              ? condensedForm
-                                ? "Condensed arrangement · PDF"
-                                : "Compact arrangement · PDF"
-                              : chordStyle === "nashville"
-                                ? "Nashville number chart · PDF"
-                                : "Printable chord chart · PDF",
+                            mode === "simple"
+                              ? "Simple one-page chart · PDF"
+                              : mode === "form" && compactForm
+                                ? condensedForm
+                                  ? "Condensed arrangement · PDF"
+                                  : "Compact arrangement · PDF"
+                                : chordStyle === "nashville"
+                                  ? "Nashville number chart · PDF"
+                                  : "Printable chord chart · PDF",
                         },
                         {
                           id: "musicxml",
@@ -1243,12 +1450,24 @@ export default function Home() {
                     key={project.measures[selected].id}
                     measure={project.measures[selected]}
                     index={selected}
+                    numberReference={nashvilleReference(
+                      project.key,
+                      project.key_mode,
+                    )}
+                    initialNotation={
+                      mode === "simple"
+                        ? simpleStyle
+                        : chordStyle === "nashville"
+                          ? "numbers"
+                          : "chords"
+                    }
+                    defaultChord={
+                      project.key + (project.key_mode === "minor" ? "m" : "")
+                    }
                     onChange={changeMeasure}
                     onClose={() => setSelected(null)}
                     onDelete={() => {
-                      update((p) => {
-                        p.measures.splice(selected, 1);
-                      });
+                      edit(deleteBar(project, selected));
                       setSelected(null);
                     }}
                     onSplit={() => {
@@ -1464,32 +1683,54 @@ export default function Home() {
               <section className="chart-panel">
                 <div className="chart-controls">
                   <div className="segmented">
-                    {(["chords", "lead", "form"] as const).map((m) => (
+                    {(
+                      ["chords", "nashville", "simple", "lead", "form"] as const
+                    ).map((m) => (
                       <button
                         key={m}
-                        className={mode === m ? "active" : ""}
-                        onClick={() => setMode(m)}
+                        className={
+                          (
+                            m === "nashville"
+                              ? mode === "chords" && chordStyle === "nashville"
+                              : m === "chords"
+                                ? mode === "chords" && chordStyle === "jazz"
+                                : mode === m
+                          )
+                            ? "active"
+                            : ""
+                        }
+                        aria-pressed={
+                          m === "nashville"
+                            ? mode === "chords" && chordStyle === "nashville"
+                            : m === "chords"
+                              ? mode === "chords" && chordStyle === "jazz"
+                              : mode === m
+                        }
+                        onClick={() => {
+                          if (m === "chords" || m === "nashville") {
+                            const style =
+                              m === "nashville" ? "nashville" : "jazz";
+                            setChordStyle(style);
+                            localStorage.setItem("mulec-chord-style", style);
+                            setMode("chords");
+                          } else setMode(m);
+                        }}
                       >
                         {m === "chords"
                           ? "Chord chart"
-                          : m === "lead"
-                            ? "Lead sheet"
-                            : "Form"}
+                          : m === "nashville"
+                            ? "Nashville"
+                            : m === "simple"
+                              ? "Simple"
+                              : m === "lead"
+                                ? "Lead sheet"
+                                : "Form"}
                       </button>
                     ))}
                   </div>
-                  {mode === "chords" && (
-                    <select
-                      aria-label="Chord notation"
-                      value={chordStyle}
-                      onChange={(e) => setChordStyle(e.target.value)}
-                    >
-                      <option value="jazz">Jazz chord symbols</option>
-                      <option value="nashville">Nashville numbers</option>
-                    </select>
-                  )}
                   <select
                     aria-label="Instrument part"
+                    disabled={mode === "simple" && !stageView}
                     value={part}
                     onChange={(e) => setPart(e.target.value)}
                   >
@@ -1498,6 +1739,54 @@ export default function Home() {
                     <option value="eb">E♭ instrument (+9)</option>
                   </select>
                 </div>
+                {mode === "simple" && (
+                  <div className="simple-controls">
+                    <label>
+                      Show
+                      <select
+                        aria-label="Simple chart notation"
+                        value={simpleStyle}
+                        onChange={(e) => {
+                          setSimpleStyle(e.target.value);
+                          localStorage.setItem(
+                            "mulec-simple-style",
+                            e.target.value,
+                          );
+                        }}
+                      >
+                        <option value="numbers">Nashville numbers</option>
+                        <option value="chords">Chord names</option>
+                        <option value="both">Numbers + chords</option>
+                      </select>
+                    </label>
+                    <div
+                      className="segmented view-switch"
+                      aria-label="Chart screen"
+                    >
+                      <button
+                        className={!stageView ? "active" : ""}
+                        aria-pressed={!stageView}
+                        onClick={() => setStageView(false)}
+                      >
+                        Edit screen
+                      </button>
+                      <button
+                        className={stageView ? "active" : ""}
+                        aria-pressed={stageView}
+                        onClick={() => {
+                          setStageView(true);
+                          setSelected(null);
+                        }}
+                      >
+                        Stand screen
+                      </button>
+                    </div>
+                    <p className="hint">
+                      Four bars per row, with explicit repeats and endings.
+                      Export PDF for a single-page rehearsal handout.
+                    </p>
+                  </div>
+                )}
                 {mode === "form" && activeSection && (
                   <SongForm
                     sections={sections}
@@ -1545,17 +1834,27 @@ export default function Home() {
                     }}
                   />
                 )}
-                <div className={mode === "form" ? "paper form-paper" : "paper"}>
+                <div
+                  className={
+                    mode === "form"
+                      ? "paper form-paper"
+                      : mode === "simple"
+                        ? "paper session-paper"
+                        : "paper"
+                  }
+                >
                   <div className="paper-kicker">
-                    {mode === "lead"
-                      ? "LEAD SHEET"
-                      : mode === "form"
-                        ? compactForm
-                          ? "ARRANGEMENT"
-                          : "RHYTHM CHART"
-                        : numberReference
-                          ? "NASHVILLE NUMBERS"
-                          : "RHYTHM SECTION CHART"}
+                    {mode === "simple"
+                      ? "SIMPLE SONG CHART"
+                      : mode === "lead"
+                        ? "LEAD SHEET"
+                        : mode === "form"
+                          ? compactForm
+                            ? "ARRANGEMENT"
+                            : "RHYTHM CHART"
+                          : numberReference
+                            ? "NASHVILLE NUMBERS"
+                            : "RHYTHM SECTION CHART"}
                     {part !== "concert" && (
                       <span>{part === "bb" ? "B♭ PART" : "E♭ PART"}</span>
                     )}
@@ -1572,7 +1871,73 @@ export default function Home() {
                         ` · 1 = ${numberReference}`}
                     </span>
                   </div>
-                  {mode === "lead" ? (
+                  {mode === "chords" && numberReference && (
+                    <p className="nashville-guide">
+                      1 = {numberReference} · Numbers follow the major scale; m
+                      = minor, / = bass note. Small numbers show the beat.
+                      {display.key_mode === "minor" &&
+                        " Minor keys use the relative major (tonic = 6m)."}{" "}
+                      Select a bar to edit its original chord names.
+                    </p>
+                  )}
+                  {mode === "simple" && !stageView ? (
+                    <ChartEditor
+                      project={project}
+                      style={simpleStyle}
+                      selected={selected}
+                      onSelect={(index) => {
+                        setSelected(index);
+                        setSeek({
+                          time: project.measures[index].start,
+                          nonce: Date.now(),
+                        });
+                      }}
+                      onAdd={() => addChartBars(project.measures.length)}
+                      onInsert={() => {
+                        if (selected !== null) addChartBars(selected);
+                      }}
+                      onDuplicate={() => {
+                        if (selected !== null)
+                          addChartBars(selected + 1, [
+                            project.measures[selected],
+                          ]);
+                      }}
+                      onAddSection={(name, bars) =>
+                        addChartBars(
+                          project.measures.length,
+                          undefined,
+                          bars,
+                          name,
+                        )
+                      }
+                      onDeleteSection={() => {
+                        if (selected === null) return;
+                        const section = songSections(project.measures).find(
+                          (s) => selected >= s.first && selected < s.end,
+                        );
+                        if (section) {
+                          update((p) => {
+                            p.measures.splice(
+                              section.first,
+                              section.end - section.first,
+                            );
+                          });
+                          setSelected(null);
+                        }
+                      }}
+                    />
+                  ) : mode === "simple" ? (
+                    <QuickChart
+                      project={display}
+                      style={simpleStyle}
+                      onRename={(ids, name) =>
+                        update((p) => {
+                          for (const bar of p.measures)
+                            if (ids.includes(bar.id)) bar.section = name;
+                        })
+                      }
+                    />
+                  ) : mode === "lead" ? (
                     <>
                       <p className="hint">
                         {project.measures.some((m) => m.notes.length)

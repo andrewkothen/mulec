@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from backend.models import Project
+from backend.models import Project, uid
 
 
 class ConflictError(Exception):
@@ -22,6 +22,10 @@ class Store:
         with self.connection() as db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, body TEXT NOT NULL, updated TEXT NOT NULL)"
+            )
+            db.execute("CREATE TABLE IF NOT EXISTS folders (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS project_folders (project_id TEXT PRIMARY KEY, folder_id TEXT NOT NULL)"
             )
             db.execute("CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, body TEXT NOT NULL)")
             for row in db.execute("SELECT id, body FROM jobs").fetchall():
@@ -47,9 +51,14 @@ class Store:
             projects = [
                 json.loads(row[0]) for row in db.execute("SELECT body FROM projects ORDER BY updated DESC")
             ]
+            memberships = dict(db.execute("SELECT project_id, folder_id FROM project_folders"))
         return [
             {k: p[k] for k in ("id", "title", "composer", "bpm", "key", "updated_at", "revision")}
-            | {"measures": len(p["measures"]), "duration": p["source"]["duration"]}
+            | {
+                "measures": len(p["measures"]),
+                "duration": p["source"]["duration"],
+                "folder_id": memberships.get(p["id"]),
+            }
             for p in projects
         ]
 
@@ -60,9 +69,11 @@ class Store:
             raise KeyError(project_id)
         return Project.model_validate_json(row[0])
 
-    def save(self, project: Project, *, new=False):
+    def save(self, project: Project, *, new=False, folder_id=None):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            if folder_id and not db.execute("SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone():
+                raise KeyError(folder_id)
             row = db.execute("SELECT body FROM projects WHERE id=?", (project.id,)).fetchone()
             if row and new:
                 raise ConflictError("This project already exists")
@@ -77,6 +88,8 @@ class Store:
                 "INSERT OR REPLACE INTO projects VALUES (?, ?, ?)",
                 (copy.id, copy.model_dump_json(), copy.updated_at),
             )
+            if folder_id:
+                db.execute("INSERT OR REPLACE INTO project_folders VALUES (?, ?)", (copy.id, folder_id))
         return copy
 
     def job(self, job_id, body=None):
@@ -88,3 +101,32 @@ class Store:
         if not row:
             raise KeyError(job_id)
         return json.loads(row[0])
+
+    def folders(self):
+        with self.connection() as db:
+            return [
+                {"id": row[0], "name": row[1]}
+                for row in db.execute("SELECT id, name FROM folders ORDER BY name COLLATE NOCASE, id")
+            ]
+
+    def create_folder(self, name):
+        folder = {"id": uid(), "name": name}
+        with self.connection() as db:
+            db.execute("INSERT INTO folders VALUES (?, ?)", (folder["id"], name))
+        return folder
+
+    def move_projects(self, project_ids, folder_id):
+        # Membership is independent of chart revisions: moving never overwrites music.
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if folder_id and not db.execute("SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone():
+                raise KeyError(folder_id)
+            for project_id in project_ids:
+                if not db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+                    raise KeyError(project_id)
+                if folder_id:
+                    db.execute(
+                        "INSERT OR REPLACE INTO project_folders VALUES (?, ?)", (project_id, folder_id)
+                    )
+                else:
+                    db.execute("DELETE FROM project_folders WHERE project_id=?", (project_id,))

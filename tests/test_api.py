@@ -74,3 +74,66 @@ def test_api_boundaries_and_reference_workflow(tmp_path):
             ).status_code
             == 422
         )
+
+
+def test_folders_batch_moves_and_restart_preserve_chart_edits(tmp_path):
+    from backend.models import Project
+
+    app = create_app(tmp_path)
+    originals = [app.state.store.save(Project(title=title), new=True) for title in ("One", "Two")]
+    ids = [p.id for p in originals]
+    with TestClient(app) as client:
+        assert client.post("/api/folders", json={"name": "   "}).status_code == 422
+        folder = client.post("/api/folders", json={"name": "  Rehearsal  "}).json()
+        assert folder["name"] == "Rehearsal"
+        assert client.get("/api/folders").json() == [folder]
+        assert all(p["folder_id"] is None for p in client.get("/api/projects").json())
+        assert (
+            client.put("/api/project-folders", json={"project_ids": ids, "folder_id": "missing"}).status_code
+            == 404
+        )
+        assert (
+            client.put(
+                "/api/project-folders", json={"project_ids": [ids[0], "missing"], "folder_id": folder["id"]}
+            ).status_code
+            == 404
+        )
+        assert all(p["folder_id"] is None for p in client.get("/api/projects").json())
+        assert client.put(
+            "/api/project-folders", json={"project_ids": ids, "folder_id": folder["id"]}
+        ).json() == {"moved": 2}
+        # A previously opened editor can save without moving its chart out of the folder.
+        edited = originals[0].model_dump(mode="json")
+        edited["title"] = "Edited music"
+        assert client.put(f"/api/projects/{ids[0]}", json=edited).status_code == 200
+        assert all(p["folder_id"] == folder["id"] for p in client.get("/api/projects").json())
+        assert client.get(f"/api/projects/{ids[1]}").json() == originals[1].model_dump(mode="json")
+    with TestClient(create_app(tmp_path)) as client:
+        assert client.get("/api/folders").json() == [folder]
+        assert all(p["folder_id"] == folder["id"] for p in client.get("/api/projects").json())
+        assert client.put("/api/project-folders", json={"project_ids": ids}).status_code == 200
+        assert all(p["folder_id"] is None for p in client.get("/api/projects").json())
+
+
+def test_batch_upload_folder_is_saved_by_server(tmp_path, monkeypatch):
+    # No browser callback is needed to file a completed analysis.
+    monkeypatch.setattr("backend.api.app.analyze", lambda project, *args, **kwargs: project)
+    with TestClient(create_app(tmp_path)) as client:
+        folder = client.post("/api/folders", json={"name": "Album"}).json()
+        assert (
+            client.post(
+                "/api/analyze", files={"file": ("song.wav", b"audio")}, data={"folder_id": "missing"}
+            ).status_code
+            == 404
+        )
+        for title in ("Track 1", "Track 2"):
+            response = client.post(
+                "/api/analyze",
+                files={"file": ("song.wav", b"audio")},
+                data={"title": title, "folder_id": folder["id"]},
+            )
+            assert response.status_code == 202
+            wait_job(client, response.json()["id"])
+        projects = client.get("/api/projects").json()
+        assert len(projects) == 2
+        assert all(p["folder_id"] == folder["id"] for p in projects)

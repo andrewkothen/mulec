@@ -1,4 +1,6 @@
 "use client";
+import { useEffect, useState } from "react";
+import { chordFromEntry, nashvilleChord } from "@/lib/nashville";
 import { Plus, Trash2, Scissors, X } from "lucide-react";
 import { Measure, quarters } from "@/lib/model";
 
@@ -34,6 +36,72 @@ export function TextField({
   );
 }
 
+function ChordEntry({
+  symbol,
+  reference,
+  notation,
+  onCommit,
+}: {
+  symbol: string;
+  reference: string;
+  notation: string;
+  onCommit: (symbol: string) => void;
+}) {
+  const format = (value: string) =>
+    notation === "numbers" ? nashvilleChord(value, reference) : value;
+  const [value, setValue] = useState(format(symbol));
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setValue(
+      notation === "numbers" ? nashvilleChord(symbol, reference) : symbol,
+    );
+    setError("");
+  }, [symbol, notation, reference]);
+  return (
+    <div className="chord-entry-field">
+      <input
+        aria-label={
+          notation === "numbers" ? "Nashville number" : "Chord symbol"
+        }
+        aria-invalid={!!error}
+        value={value}
+        maxLength={48}
+        placeholder={notation === "numbers" ? "6m or 5/3" : "Dm7 or 6m"}
+        onChange={(e) => {
+          setValue(e.target.value);
+          setError("");
+        }}
+        onBlur={() => {
+          try {
+            const parsed = chordFromEntry(value, reference);
+            if (parsed !== symbol) onCommit(parsed);
+            setValue(format(parsed));
+            setError("");
+          } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            setValue(format(symbol));
+            setError("");
+          }
+        }}
+      />
+      {error ? (
+        <small className="error-inline" role="alert">
+          {error}
+        </small>
+      ) : (
+        <small className="hint">
+          {notation === "numbers" ? symbol : nashvilleChord(symbol, reference)}
+        </small>
+      )}
+    </div>
+  );
+}
+
 export default function MeasureEditor({
   measure,
   index,
@@ -41,6 +109,9 @@ export default function MeasureEditor({
   onDelete,
   onSplit,
   onClose,
+  numberReference = "C",
+  initialNotation = "chords",
+  defaultChord = "C",
 }: {
   measure: Measure;
   index: number;
@@ -48,7 +119,18 @@ export default function MeasureEditor({
   onDelete: () => void;
   onSplit: () => void;
   onClose: () => void;
+  numberReference?: string;
+  initialNotation?: string;
+  defaultChord?: string;
 }) {
+  const [entryNotation, setEntryNotation] = useState(
+    initialNotation === "numbers" ? "numbers" : "chords",
+  );
+  useEffect(
+    () =>
+      setEntryNotation(initialNotation === "numbers" ? "numbers" : "chords"),
+    [initialNotation],
+  );
   const q = quarters(measure.meter);
   function update(fn: (m: Measure) => void) {
     const copy = structuredClone(measure);
@@ -121,6 +203,21 @@ export default function MeasureEditor({
           />
         </label>
       </div>
+      <label>
+        Harmony entry
+        <select
+          aria-label="Harmony entry"
+          value={entryNotation}
+          onChange={(e) => setEntryNotation(e.target.value)}
+        >
+          <option value="chords">Chord names</option>
+          <option value="numbers">Nashville numbers</option>
+        </select>
+      </label>
+      <p className="hint">
+        Concert pitch · 1 = {numberReference}. Either field accepts chords or
+        numbers. Enter applies; Escape cancels.
+      </p>
       <h4>
         Harmony <span>quarter-note beats</span>
       </h4>
@@ -149,22 +246,18 @@ export default function MeasureEditor({
             </label>
             <label className="symbol-input">
               <span className="sr-only">Chord symbol</span>
-              <input
-                aria-label="Chord symbol"
-                key={c.symbol}
-                defaultValue={c.symbol}
-                placeholder="Dm7"
-                maxLength={48}
-                onBlur={(e) =>
+              <ChordEntry
+                symbol={c.symbol}
+                reference={numberReference}
+                notation={entryNotation}
+                onCommit={(symbol) =>
                   update((m) => {
                     const item = m.chords.find((v) => v.id === c.id)!;
-                    item.symbol = e.target.value.trim();
+                    item.symbol = symbol;
                     item.manual = true;
+                    item.confidence = 1;
                   })
                 }
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") e.currentTarget.blur();
-                }}
               />
             </label>
             <button
@@ -192,7 +285,7 @@ export default function MeasureEditor({
               m.chords.push({
                 id: crypto.randomUUID(),
                 beat,
-                symbol: "C",
+                symbol: defaultChord,
                 confidence: 1,
                 manual: true,
               });

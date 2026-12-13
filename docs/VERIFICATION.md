@@ -81,3 +81,13 @@ Inspect generated `tmp/library.png`, `tmp/workspace.png`, `tmp/lead-sheet.png`, 
 - Import project JSON: notation survives but playback is unavailable because audio was not bundled.
 
 Local checks passed: 28 Python tests, 2 TypeScript transformation tests, Ruff lint, TypeScript type checking, a production frontend build and one browser acceptance scenario. This includes extracting a 440 Hz monophonic melody from synthesized audio. The repository is connected; GitHub Actions results must be checked separately from these local results.
+
+
+## Nashville handouts, folders and edit/stand screens — 2026-12-13
+
+- Backend suite: 110 tests pass, including folder persistence/atomic batch moves, upload destinations, Nashville phrase variations, and one-page Letter/A4 PDF checks.
+- Frontend suite: 6 tests pass, including number-to-chord entry and chart insertion/duplication/deletion.
+- Ruff, TypeScript, production build and diff whitespace checks pass.
+- Rendered the existing 73-bar reference song as a single-page PDF in numbers, chords and combined styles, and inspected the output. Generated samples stay in ignored temporary storage.
+- Added browser coverage for the notation choices, PDF export, blank charts, edit/stand switching, and persistence of corrected chords. Browser execution is blocked in this session: installed Chrome aborts at launch before either test body runs. These checks remain pending on a host where Playwright can launch a browser.
+- The existing server responds on port 8765, but this session cannot signal that process. Restart the local server to load the new backend and refreshed frontend together.

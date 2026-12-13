@@ -8,6 +8,7 @@ export default defineConfig({
   timeout: 180000,
   use: {
     actionTimeout: 15000,
+    channel: process.env.MULEC_TEST_CHROME === "1" ? "chrome" : undefined,
     baseURL,
     viewport: { width: 1440, height: 1000 },
     trace: "retain-on-failure",

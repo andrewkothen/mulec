@@ -33,6 +33,8 @@ export async function exportBlob(
   part = "concert",
   style: {
     nashville?: boolean;
+    simple?: boolean;
+    simpleStyle?: string;
     rhythm?: boolean;
     firstBar?: number;
     arrangement?: boolean;
@@ -40,6 +42,10 @@ export async function exportBlob(
   } = {},
 ) {
   const query = new URLSearchParams({ paper, part });
+  if (style.simple) {
+    query.set("simple", "true");
+    query.set("simple_style", style.simpleStyle ?? "numbers");
+  }
   if (style.nashville) query.set("nashville", "true");
   if (style.rhythm) query.set("rhythm", "true");
   if (style.arrangement) query.set("arrangement", "true");

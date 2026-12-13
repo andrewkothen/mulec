@@ -325,15 +325,11 @@ test("real audio → editable chart → saved project → printable export", asy
   await page
     .getByRole("combobox", { name: "Instrument part" })
     .selectOption("concert");
-  await page
-    .getByRole("combobox", { name: "Chord notation" })
-    .selectOption("nashville");
+  await page.getByRole("button", { name: "Nashville", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Bar 1:/ })).toContainText(
     "b7maj7/4",
   );
-  await page
-    .getByRole("combobox", { name: "Chord notation" })
-    .selectOption("jazz");
+  await page.getByRole("button", { name: "Chord chart", exact: true }).click();
   await page.getByRole("button", { name: /^Bar 1:/ }).click();
   await page.getByText("Melody notes (0)", { exact: true }).click();
   await page.getByRole("button", { name: "Add note", exact: true }).click();
@@ -555,4 +551,153 @@ test("condensed bars align staves around cues and give dense harmony room", asyn
       fullPage: true,
     });
   }
+});
+
+test("simple chart shows numbers, chords or both with sections and one-page PDF export", async ({
+  page,
+  request,
+}) => {
+  const symbols = ["C", "Am", "F", "G", "C", "C", "Dm", "G"];
+  const result = await request.post("/api/projects/import", {
+    data: {
+      title: "Simple chart acceptance",
+      measures: symbols.map((symbol, i) => ({
+        start: i * 2,
+        end: i * 2 + 2,
+        section: i === 0 ? "Verse" : i === 4 ? "Chorus" : "",
+        chords: [{ symbol }],
+      })),
+    },
+  });
+  expect(result.ok()).toBeTruthy();
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: /Simple chart acceptance/ })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Simple", exact: true }).click();
+  const chart = page.getByRole("region", { name: "Simple song chart" });
+  await page.getByLabel("Simple chart notation").selectOption("numbers");
+  await page.getByRole("button", { name: "Stand screen", exact: true }).click();
+  await expect(chart.locator(".session-primary")).toHaveText([
+    "1",
+    "6m",
+    "4",
+    "5",
+    "1",
+    "2m",
+    "5",
+  ]);
+  await expect(
+    chart.getByRole("heading", { name: "Verse", exact: true }),
+  ).toBeVisible();
+  await expect(
+    chart.getByRole("heading", { name: "Chorus", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Edit screen", exact: true }).click();
+  await page.getByLabel("Simple chart notation").selectOption("chords");
+  await page.getByRole("button", { name: "Stand screen", exact: true }).click();
+  await expect(chart.locator(".session-primary").first()).toHaveText("C");
+  await page.getByRole("button", { name: "Edit screen", exact: true }).click();
+  await page.getByLabel("Simple chart notation").selectOption("both");
+  await page.getByRole("button", { name: "Stand screen", exact: true }).click();
+  await expect(chart.locator(".session-primary").first()).toHaveText("1");
+  await expect(chart.locator(".session-secondary").first()).toHaveText("C");
+  await expect(
+    chart.locator(".session-bars").first().locator(".session-bar"),
+  ).toHaveCount(4);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const downloaded = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Simple one-page chart · PDF", exact: true })
+    .click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toContain("simple-both.pdf");
+  await download.saveAs("../tmp/simple-chart/browser.pdf");
+  await page.screenshot({
+    path: "../tmp/simple-chart/desktop.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 390, height: 850 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 2,
+    ),
+  ).toBeTruthy();
+});
+
+test("edit and stand screens preserve number edits, duplicates, sections and saved chords", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  const created = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/projects/import") &&
+      response.request().method() === "POST",
+  );
+  await page
+    .getByRole("button", { name: "New blank chart", exact: true })
+    .click();
+  const project = await (await created).json();
+  const builder = page.getByRole("region", { name: "Editable song chart" });
+  await expect(builder).toBeVisible();
+  await page.getByRole("button", { name: "Edit bar 1", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Add chord change", exact: true })
+    .click();
+  await page.getByLabel("Harmony entry").selectOption("numbers");
+  await page
+    .getByRole("textbox", { name: "Nashville number", exact: true })
+    .fill("6m");
+  await page
+    .getByRole("textbox", { name: "Nashville number", exact: true })
+    .press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Edit bar 1", exact: true }),
+  ).toContainText("Am");
+  await page
+    .getByRole("button", { name: "Duplicate bar", exact: true })
+    .click();
+  await page.getByLabel("Harmony entry").selectOption("numbers");
+  await page
+    .getByRole("textbox", { name: "Nashville number", exact: true })
+    .fill("5/3");
+  await page
+    .getByRole("textbox", { name: "Nashville number", exact: true })
+    .press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Edit bar 2", exact: true }),
+  ).toContainText("G/E");
+  await expect(
+    page.getByRole("button", { name: "Edit bar 1", exact: true }),
+  ).toContainText("Am");
+  await page.getByLabel("New section name").fill("Bridge");
+  await page.getByLabel("New section bars").fill("4");
+  await page.getByRole("button", { name: "Add section", exact: true }).click();
+  await expect(builder.getByRole("button", { name: /^Edit bar / })).toHaveCount(
+    6,
+  );
+  await page.getByRole("button", { name: "Delete bar", exact: true }).click();
+  await expect(builder.getByRole("button", { name: /^Edit bar / })).toHaveCount(
+    5,
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    page.getByText("Saved on this computer", { exact: true }),
+  ).toBeVisible();
+  const saved = await (await request.get(`/api/projects/${project.id}`)).json();
+  expect(saved.measures[0].chords[0].symbol).toBe("Am");
+  expect(saved.measures[1].chords[0].symbol).toBe("G/E");
+  expect(saved.measures[2].section).toBe("Bridge");
+  await page.getByRole("button", { name: "Stand screen", exact: true }).click();
+  await expect(builder).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Simple song chart" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Export", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Edit screen", exact: true }).click();
+  await expect(builder).toBeVisible();
 });

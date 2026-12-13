@@ -59,7 +59,8 @@ export type Project = {
 export type Summary = Pick<
   Project,
   "id" | "title" | "composer" | "bpm" | "key" | "updated_at" | "revision"
-> & { measures: number; duration: number };
+> & { measures: number; duration: number; folder_id: string | null };
+export type ChartFolder = { id: string; name: string };
 export type Job = {
   id: string;
   status: "queued" | "running" | "done" | "error";
